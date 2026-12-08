@@ -1,0 +1,31 @@
+name: Release Windows bundle
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build Windows x64 bundle
+        shell: pwsh
+        run: ./build-windows.ps1
+      - name: Archive executable and OCR assets
+        shell: pwsh
+        run: tar.exe -a -cf dist/PetitUpload-win-x64.zip -C dist/PetitUpload-win-x64 PetitUpload.exe .ocr-assets licenses
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create "$env:GITHUB_REF_NAME" dist/PetitUpload-win-x64.zip --verify-tag --generate-notes

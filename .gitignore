@@ -1,0 +1,14 @@
+# Local captures, downloaded OCR assets, and build output
+/.scratch/
+/.ocr-assets/
+/dist/
+/screenshots/
+*.exe
+*.exe~
+*.test
+*.zip
+
+# Local player book, drafts, and publishing token (including custom -data folders)
+players.json
+.players-*
+.capture-*.png
