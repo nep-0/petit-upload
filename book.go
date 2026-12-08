@@ -53,6 +53,7 @@ func normalizePlayer(p player) (player, error) {
 
 type draftRow struct {
 	Name       string  `json:"name"`
+	Suggestion string  `json:"suggestion,omitempty"`
 	Confidence float32 `json:"confidence"`
 	Scanned    bool    `json:"scanned"`
 }
@@ -71,6 +72,7 @@ type playerBook struct {
 	OverlaySide     int               `json:"overlaySide"`
 	CaptureShortcut string            `json:"captureShortcut"`
 	ClientToken     string            `json:"clientToken"`
+	HideWelcome     bool              `json:"hideWelcome,omitempty"`
 }
 
 func loadBook(path string) (playerBook, error) {
@@ -78,7 +80,7 @@ func loadBook(path string) (playerBook, error) {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		if err := json.Unmarshal(data, &book); err != nil {
-			return book, fmt.Errorf("read player book: %w", err)
+			return book, fmt.Errorf("read saved Planet tenders: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return book, err

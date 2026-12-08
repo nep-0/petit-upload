@@ -26,6 +26,7 @@ try {
     foreach ($name in 'RapidOCR-LICENSE.txt', 'PaddleOCR-LICENSE.txt', 'ONNXRuntime-LICENSE.txt', 'ONNXRuntime-ThirdPartyNotices.txt') {
         Copy-Item -LiteralPath (Join-Path "$PSScriptRoot\.ocr-assets" $name) -Destination $licenses -Force
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'catalog-data/MaaPetit-LICENSE.txt') -Destination $licenses -Force
     Write-Output (Join-Path $bundle 'PetitUpload.exe')
 } finally {
     Pop-Location

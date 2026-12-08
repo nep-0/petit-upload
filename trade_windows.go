@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"image"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 func (a *desktopApp) search(ctx context.Context, next bool) {
@@ -39,13 +41,92 @@ func (a *desktopApp) search(ctx context.Context, next bool) {
 					a.listings = append(a.listings, page.Listings...)
 				} else {
 					a.listings = page.Listings
+					a.clearThumbnails()
 				}
 				a.lastQuery, a.cursor = query, page.NextCursor
 				a.fetchedAt = time.Now()
 				a.listDay = shopDay(a.fetchedAt)
 				a.searchStatus = a.lang.format("%d results · refreshed %s", len(a.listings), a.fetchedAt.Format("15:04"))
+				a.loadThumbnails(ctx)
 			}
 			a.window.Invalidate()
+		})
+	})
+}
+
+func (a *desktopApp) clearThumbnails() {
+	if a.stopThumbnails != nil {
+		a.stopThumbnails()
+		a.stopThumbnails = nil
+	}
+	a.thumbnails = nil
+	a.listingMatches = nil
+}
+
+func (a *desktopApp) loadThumbnails(ctx context.Context) {
+	if a.thumbnails == nil {
+		a.thumbnails = make(map[string]*ui.Bitmap)
+	}
+	if len(a.listings) == 0 {
+		return
+	}
+	var pending []string
+	seen := make(map[string]bool)
+	for _, row := range a.listings {
+		if !seen[row.Name] {
+			pending = append(pending, row.Name)
+			seen[row.Name] = true
+		}
+	}
+	loaded := make(map[string]bool, len(a.thumbnails))
+	for name, bitmap := range a.thumbnails {
+		loaded[name] = bitmap != nil
+	}
+	if a.stopThumbnails != nil {
+		a.stopThumbnails()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.stopThumbnails = cancel
+	a.workers.Go(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		index := a.thumbnailSource.localCatalog()
+		matches := make(map[string]catalogMatch, len(pending))
+		var names []string
+		for _, raw := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			match := index.resolve(raw)
+			matches[raw] = match
+			for _, name := range match.names {
+				if name != "" && !loaded[name] {
+					names = append(names, name)
+					loaded[name] = true
+				}
+			}
+		}
+		mygo.RunOnMain(func() {
+			if !a.closed && ctx.Err() == nil {
+				a.listingMatches = matches
+				a.window.Invalidate()
+			}
+		})
+		a.thumbnailSource.load(ctx, index, names, func(name string, img image.Image) {
+			if img == nil {
+				return
+			}
+			bitmap := ui.NewBitmap(img)
+			mygo.RunOnMain(func() {
+				if a.closed || ctx.Err() != nil {
+					return
+				}
+				a.thumbnails[name] = bitmap
+				if a.page == "Browse" {
+					a.window.Invalidate()
+				}
+			})
 		})
 	})
 }
@@ -57,7 +138,7 @@ func (a *desktopApp) publish(ctx context.Context) {
 	key := a.owner
 	owner := a.book.Players[key]
 	if owner.UID == "" {
-		a.setStatus(a.lang.text("Set the shop owner’s UID before publishing."))
+		a.setStatus(a.lang.text("Set the Planet tender’s UID before publishing."))
 		return
 	}
 	d := a.currentDraft()
@@ -84,7 +165,7 @@ func (a *desktopApp) publish(ctx context.Context) {
 			return
 		}
 	}
-	detail := a.lang.format("Shop owner UID: %s\nNickname: %s\nStar Code: %s\n\n%s", owner.UID, owner.Nickname, owner.StarCode, strings.Join(names, "、"))
+	detail := a.lang.format("Planet tender UID: %s\nNickname: %s\nStar Code: %s\n\n%s", owner.UID, owner.Nickname, owner.StarCode, strings.Join(names, "、"))
 	if !d.CapturedAt.IsZero() && d.CapturedAt.Before(shopDay(time.Now())) {
 		detail = a.lang.text("This draft contains items from before today’s shop reset. Verify availability.\n\n") + detail
 	}

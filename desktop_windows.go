@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,7 @@ type desktopApp struct {
 	site                              shopClient
 	workers                           sync.WaitGroup
 	stop                              func()
+	showWelcome, hideWelcome          bool
 	closed                            bool
 	page                              string
 	status, captureStatus             string
@@ -50,6 +52,10 @@ type desktopApp struct {
 	listDay, fetchedAt                time.Time
 	searching                         bool
 	searchStatus                      string
+	thumbnailSource                   thumbnailSource
+	listingMatches                    map[string]catalogMatch
+	thumbnails                        map[string]*ui.Bitmap
+	stopThumbnails                    context.CancelFunc
 }
 
 func desktop(assets, dir, debugCapture string, excluded []string) error {
@@ -74,6 +80,10 @@ func desktop(assets, dir, debugCapture string, excluded []string) error {
 		return err
 	}
 	a := &desktopApp{assets: assets, bookPath: path, book: book, excluded: excluded, site: newShopClient(), page: "Browse", crops: make(map[*draftRow]*ui.Bitmap)}
+	a.thumbnailSource = thumbnailSource{
+		dir:    filepath.Join(dir, "item-thumbnails"),
+		client: &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
 	a.debugCapture = debugCapture
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -147,6 +157,7 @@ func (a *desktopApp) windowTitle() string {
 }
 
 func (a *desktopApp) start(ctx context.Context, cancel func()) {
+	a.showWelcome = !a.book.HideWelcome
 	a.stop = cancel
 	a.window = mygo.NewWindow(mygo.WindowOptions{Title: a.windowTitle(), Width: 1000, Height: 720, MinWidth: 760, MinHeight: 540, Content: ui.View(func(c *ui.Context) { a.view(ctx, c) })})
 	a.shortcutInput = a.book.CaptureShortcut
@@ -169,6 +180,25 @@ func (a *desktopApp) start(ctx context.Context, cancel func()) {
 	})
 	a.search(ctx, false)
 	a.workers.Go(func() {
+		for {
+			if a.thumbnailSource.refreshCatalog(ctx) {
+				mygo.RunOnMain(func() {
+					if !a.closed {
+						a.clearThumbnails()
+						a.loadThumbnails(ctx)
+					}
+				})
+			}
+			timer := time.NewTimer(catalogRefreshInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	})
+	a.workers.Go(func() {
 		tick := time.NewTicker(350 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -183,6 +213,7 @@ func (a *desktopApp) start(ctx context.Context, cancel func()) {
 					a.updateOverlay()
 					if !a.listDay.IsZero() && !a.listDay.Equal(shopDay(now)) {
 						a.listings, a.cursor, a.listDay = nil, "", time.Time{}
+						a.clearThumbnails()
 						a.searchStatus = a.lang.text("The shop day reset. Search to load today’s listings.")
 						a.window.Invalidate()
 					}
@@ -256,7 +287,7 @@ func (a *desktopApp) readyToScan() bool {
 		return false
 	}
 	if a.owner == "" {
-		a.captureStatus = a.lang.text("Select the shop owner in Petit Upload.")
+		a.captureStatus = a.lang.text("Select the shop’s Planet tender in Petit Upload.")
 		a.setStatus(a.captureStatus)
 		return false
 	}
@@ -357,6 +388,7 @@ func (a *desktopApp) scan(images func(func(image.Image, error))) {
 		var rows []scannedRow
 		var r *recognizer
 		var err, setupErr error
+		var index catalog
 		images(func(img image.Image, inputErr error) {
 			if inputErr != nil {
 				err = errors.Join(err, inputErr)
@@ -373,14 +405,21 @@ func (a *desktopApp) scan(images func(func(image.Image, error))) {
 				err = errors.Join(err, scanErr)
 				return
 			}
+			if index == nil {
+				index = a.thumbnailSource.localCatalog()
+			}
 			for _, entry := range items {
+				name, suggestion := index.checkOCR(entry.Name)
+				if ignoredText(name, a.excluded) {
+					continue
+				}
 				var bitmap *ui.Bitmap
 				if cropped, ok := img.(interface {
 					SubImage(image.Rectangle) image.Image
 				}); ok {
 					bitmap = ui.NewBitmap(cropped.SubImage(entry.Region))
 				}
-				rows = append(rows, scannedRow{row: &draftRow{Name: entry.Name, Confidence: entry.Confidence, Scanned: true}, crop: bitmap})
+				rows = append(rows, scannedRow{row: &draftRow{Name: name, Suggestion: suggestion, Confidence: entry.Confidence, Scanned: true}, crop: bitmap})
 			}
 		})
 		if r != nil {

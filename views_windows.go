@@ -30,7 +30,7 @@ func (a *desktopApp) view(ctx context.Context, c *ui.Context) {
 	ui.Column(c).Fill().Background(paper).Children(func() {
 		ui.Row(c).FillWidth().Padding(12, 22).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Petit Upload").FontSize(21).Bold().Grow(1)
-			for _, page := range []string{"Browse", "Contribute", "Players"} {
+			for _, page := range []string{"Browse", "Contribute", "Planet tenders"} {
 				button := ui.Button
 				if a.page == page {
 					button = ui.PrimaryButton
@@ -46,7 +46,7 @@ func (a *desktopApp) view(ctx context.Context, c *ui.Context) {
 					a.browseView(ctx, c)
 				case "Contribute":
 					a.contributeView(ctx, c)
-				case "Players":
+				case "Planet tenders":
 					a.playersView(c)
 				}
 			})
@@ -55,6 +55,47 @@ func (a *desktopApp) view(ctx context.Context, c *ui.Context) {
 			ui.Box(c).FillWidth().Padding(10, 22).Background(ui.Hex("#eee8dc")).Children(func() { ui.Text(c, a.status).TextColor(ink) })
 		}
 	})
+	a.welcomeView(c)
+}
+
+func (a *desktopApp) welcomeView(c *ui.Context) {
+	if ui.Modal(c, &a.showWelcome, func() {
+		ui.Column(c).Width(464).Gap(16).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, a.lang.text("Welcome to Petit Upload")).FontSize(24).Bold()
+				ui.Text(c, a.lang.text("A companion for Glenn’s Goods in Petit Planet.")).TextColor(muted)
+			})
+			for _, feature := range [...]struct{ title, description string }{
+				{"Browse", "Search community listings and see item thumbnails."},
+				{"Contribute", "Capture or import screenshots, read item names on-device, and review your draft before publishing."},
+				{"Planet tenders", "Keep nicknames, UIDs, and Star Codes on this PC."},
+			} {
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, a.lang.text(feature.title)).Bold()
+					ui.Text(c, a.lang.text(feature.description)).TextColor(muted)
+				})
+			}
+			ui.Link(c, a.lang.text("View on GitHub"), "https://github.com/nep-0/petit-upload").Underline()
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Checkbox(c, &a.hideWelcome, a.lang.text("Don’t show again"))
+				ui.PrimaryButton(c, a.lang.text("Continue to Browse")).OnClick(func() {
+					a.showWelcome = false
+					a.saveWelcomePreference()
+				})
+			})
+		})
+	}).Dismissed() {
+		a.saveWelcomePreference()
+	}
+}
+
+func (a *desktopApp) saveWelcomePreference() {
+	if a.hideWelcome {
+		a.book.HideWelcome = true
+		if !a.saved() {
+			a.book.HideWelcome = false
+		}
+	}
 }
 
 func (a *desktopApp) languagePicker(c *ui.Context) {
@@ -90,7 +131,15 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 	}
 	ui.Text(c, status).TextColor(muted)
 	for _, row := range a.listings {
+		match := a.listingMatches[row.Name]
 		ui.Row(c).FillWidth().Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Width(36).Height(36).Shrink(0).Children(func() {
+				if len(match.names) == 1 {
+					if thumb := a.thumbnails[match.names[0]]; thumb != nil {
+						ui.Image(c, thumb).Width(36).Height(36).Fit(ui.Contain).Tooltip(match.names[0])
+					}
+				}
+			})
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Text(c, row.Name).FontSize(16).Bold()
 				info := player{Nickname: row.Nickname, UID: row.UID, StarCode: row.StarCode}
@@ -105,6 +154,18 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 					label += a.lang.format(" · Catalog price %d", *row.CatalogPrice)
 				}
 				ui.Text(c, label).TextColor(muted).FontSize(13)
+				if len(match.names) > 1 || len(match.names) == 1 && match.names[0] != catalogName(row.Name) {
+					ui.Text(c, a.lang.format("Catalog match: %s", strings.Join(match.names, " · "))).TextColor(muted).FontSize(12)
+				}
+				if len(match.names) > 1 {
+					ui.Row(c).Gap(4).Wrap().Children(func() {
+						for _, name := range match.names {
+							if thumb := a.thumbnails[name]; thumb != nil {
+								ui.Image(c, thumb).Width(32).Height(32).Fit(ui.Contain).Tooltip(name)
+							}
+						}
+					})
+				}
 			})
 			if row.UID != "" {
 				ui.Button(c, a.lang.text("Copy UID")).OnClick(func() { a.copyText(row.UID, "UID copied.") })
@@ -113,7 +174,7 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 				ui.Button(c, a.lang.text("Copy Star Code")).OnClick(func() { a.copyText(row.StarCode, "Star Code copied.") })
 			}
 			if row.UID != "" || row.StarCode != "" {
-				ui.Button(c, a.lang.text("Save player")).Disabled(a.scanning || a.publishing).OnClick(func() {
+				ui.Button(c, a.lang.text("Save Planet tender")).Disabled(a.scanning || a.publishing).OnClick(func() {
 					p := player{UID: row.UID, StarCode: row.StarCode, Nickname: row.Nickname}
 					a.editKey = ""
 					if saved, exists := a.book.Players[p.key()]; exists {
@@ -121,7 +182,7 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 					} else {
 						a.playerEdit = p
 					}
-					a.showPage("Players")
+					a.showPage("Planet tenders")
 				})
 			}
 		})
@@ -147,7 +208,7 @@ func (a *desktopApp) playerKeys() []string {
 
 func (a *desktopApp) playersView(c *ui.Context) {
 	busy := a.scanning || a.publishing
-	ui.Text(c, a.lang.text("Saved players")).FontSize(27).Bold()
+	ui.Text(c, a.lang.text("Saved Planet tenders")).FontSize(27).Bold()
 	ui.Text(c, a.lang.text("These identities stay on this PC until you choose to publish or copy them.")).TextColor(muted)
 	for _, key := range a.playerKeys() {
 		p := a.book.Players[key]
@@ -163,12 +224,12 @@ func (a *desktopApp) playersView(c *ui.Context) {
 				ui.Button(c, a.lang.text("Copy Star Code")).OnClick(func() { a.copyText(p.StarCode, "Star Code copied.") })
 			}
 			ui.Button(c, a.lang.text("Edit")).Disabled(busy).OnClick(func() { a.editKey, a.playerEdit = key, p; a.window.Invalidate() })
-			ui.Button(c, a.lang.text("Use as owner")).Disabled(busy).OnClick(func() { a.chooseOwner(key) })
+			ui.Button(c, a.lang.text("Select for draft")).Disabled(busy).OnClick(func() { a.chooseOwner(key) })
 		})
 	}
-	label := a.lang.text("Add a player")
+	label := a.lang.text("Add a Planet tender")
 	if a.editKey != "" {
-		label = a.lang.text("Edit player")
+		label = a.lang.text("Edit Planet tender")
 	}
 	ui.Text(c, label).FontSize(19).Bold()
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -184,10 +245,10 @@ func (a *desktopApp) playersView(c *ui.Context) {
 	})
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Checkbox(c, &a.playerEdit.Mine, a.lang.text("My planet")).Disabled(busy)
-		ui.PrimaryButton(c, a.lang.text("Save player")).Disabled(busy).OnClick(a.savePlayer)
+		ui.PrimaryButton(c, a.lang.text("Save Planet tender")).Disabled(busy).OnClick(a.savePlayer)
 		if a.editKey != "" {
 			ui.Button(c, a.lang.text("Cancel edit")).OnClick(func() { a.editKey, a.playerEdit = "", player{}; a.window.Invalidate() })
-			ui.Button(c, a.lang.text("Remove player")).Disabled(busy).OnClick(a.removePlayer)
+			ui.Button(c, a.lang.text("Remove Planet tender")).Disabled(busy).OnClick(a.removePlayer)
 		}
 	})
 }
@@ -209,12 +270,12 @@ func (a *desktopApp) savePlayer() {
 	}
 	key := p.key()
 	if _, exists := a.book.Players[key]; exists && key != a.editKey {
-		a.setStatus(a.lang.text("This player is already saved. Select Edit to change the entry."))
+		a.setStatus(a.lang.text("This Planet tender is already saved. Select Edit to change the entry."))
 		return
 	}
 	if a.editKey != "" && a.editKey != key {
 		if d := a.book.Drafts[a.editKey]; d != nil && len(d.Rows) != 0 {
-			a.setStatus(a.lang.text("Finish or clear this player’s draft before changing their identity."))
+			a.setStatus(a.lang.text("Finish or clear this Planet tender’s draft before changing their identity."))
 			return
 		}
 		delete(a.book.Players, a.editKey)
@@ -233,10 +294,10 @@ func (a *desktopApp) savePlayer() {
 func (a *desktopApp) removePlayer() {
 	key := a.editKey
 	if d := a.book.Drafts[key]; d != nil && len(d.Rows) > 0 {
-		a.setStatus(a.lang.text("Finish or clear this player’s draft before removing them."))
+		a.setStatus(a.lang.text("Finish or clear this Planet tender’s draft before removing them."))
 		return
 	}
-	if !a.confirm("Remove player?", a.book.Players[key].label(a.lang), "Remove") {
+	if !a.confirm("Remove Planet tender?", a.book.Players[key].label(a.lang), "Remove") {
 		return
 	}
 	delete(a.book.Players, key)
@@ -246,7 +307,7 @@ func (a *desktopApp) removePlayer() {
 	}
 	a.editKey, a.playerEdit = "", player{}
 	if a.saved() {
-		a.setStatus(a.lang.text("Player removed."))
+		a.setStatus(a.lang.text("Planet tender removed."))
 	}
 }
 
@@ -260,7 +321,7 @@ func (a *desktopApp) confirm(title, detail, action string) bool {
 
 func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 	ui.Text(c, a.lang.text("Review a shop draft")).FontSize(27).Bold()
-	ui.Text(c, a.lang.text("Choose the shop owner before capturing. The game HUD UID is never used as the owner.")).TextColor(muted)
+	ui.Text(c, a.lang.text("Choose the shop’s Planet tender before capturing. The app doesn’t use the UID shown in-game.")).TextColor(muted)
 	busy := a.scanning || a.publishing
 	ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 		for _, key := range a.playerKeys() {
@@ -270,7 +331,7 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 			}
 			button(c, a.book.Players[key].label(a.lang)).Disabled(busy).OnClick(func() { a.chooseOwner(key) })
 		}
-		ui.Button(c, a.lang.text("Manage players")).OnClick(func() { a.showPage("Players") })
+		ui.Button(c, a.lang.text("Manage Planet tenders")).OnClick(func() { a.showPage("Planet tenders") })
 	})
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, a.lang.text("Capture shortcut")).Bold()
@@ -301,7 +362,7 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 		}
 	})
 	if a.owner == "" {
-		ui.Text(c, a.lang.text("Select a saved player or add your own planet in Players.")).TextColor(muted)
+		ui.Text(c, a.lang.text("Select a saved Planet tender or add your own planet in Planet tenders.")).TextColor(muted)
 		return
 	}
 	owner := a.book.Players[a.owner]
@@ -309,7 +370,7 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 	if identity == "" {
 		identity = owner.StarCode
 	}
-	ui.Text(c, a.lang.format("Shop owner: %s · %s", owner.label(a.lang), identity)).Bold()
+	ui.Text(c, a.lang.format("Planet tender: %s · %s", owner.label(a.lang), identity)).Bold()
 	ui.Row(c).Gap(8).Wrap().Children(func() {
 		ui.PrimaryButton(c, a.lang.text("Import screenshots")).Disabled(busy).OnClick(a.importImages)
 		ui.Button(c, a.lang.text("Paste image")).Disabled(busy).OnClick(a.pasteImage)
@@ -335,8 +396,18 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 			if crop := a.crops[row]; crop != nil {
 				ui.Image(c, crop).Width(150).Height(32).Fit(ui.Contain)
 			}
-			ui.TextInput(c, &row.Name).Label(a.lang.format("Item %d", i+1)).Placeholder(a.lang.text("Enter item name")).Grow(1).Disabled(busy).OnChange(func() { a.saved() })
-			if row.Scanned && row.Confidence < .95 {
+			ui.TextInput(c, &row.Name).Label(a.lang.format("Item %d", i+1)).Placeholder(a.lang.text("Enter item name")).Grow(1).Disabled(busy).OnChange(func() {
+				row.Suggestion = ""
+				a.saved()
+				a.window.Invalidate()
+			})
+			if row.Suggestion != "" {
+				ui.Button(c, a.lang.format("Use %s", row.Suggestion)).Disabled(busy).OnClick(func() {
+					row.Name, row.Suggestion = row.Suggestion, ""
+					a.saved()
+					a.window.Invalidate()
+				})
+			} else if row.Scanned && row.Confidence < .95 {
 				ui.Text(c, a.lang.text("Check name")).TextColor(muted)
 			}
 			ui.Button(c, a.lang.text("Remove")).Disabled(busy).OnClick(func() {
@@ -361,7 +432,7 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 			a.copyText(strings.Join(names, "\r\n"), "Item names copied. Paste them into the first item field on the shop site.")
 		})
 		if owner.UID != "" {
-			ui.Button(c, a.lang.text("Copy owner UID")).OnClick(func() { a.copyText(owner.UID, "Shop owner UID copied.") })
+			ui.Button(c, a.lang.text("Copy Planet tender UID")).OnClick(func() { a.copyText(owner.UID, "Planet tender UID copied.") })
 		}
 		ui.Button(c, a.lang.text("Open shop site")).OnClick(a.openSite)
 		ui.Button(c, a.lang.text("Clear draft…")).Disabled(busy).OnClick(func() {
@@ -399,7 +470,7 @@ func overlayHeight(width, count int) int {
 
 func (a *desktopApp) overlayView(c *ui.Context) {
 	uploadTheme(c)
-	owner := a.lang.text("Select a shop owner")
+	owner := a.lang.text("Select a Planet tender")
 	if a.owner != "" {
 		owner = a.book.Players[a.owner].label(a.lang)
 	}

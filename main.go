@@ -16,7 +16,7 @@ import (
 
 func main() {
 	assets := flag.String("assets", "", "directory containing the OCR model, dictionary, and ONNX Runtime DLL")
-	data := flag.String("data", "", "directory for the local player book and drafts")
+	data := flag.String("data", "", "directory for saved Planet tenders and drafts")
 	debugCapture := flag.String("debug-capture", "", "save the latest live capture as a PNG at this path (desktop only)")
 	var excluded []string
 	flag.Func("exclude", "ignore an exact OCR text match; repeat for multiple values", func(value string) error {
