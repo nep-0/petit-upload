@@ -53,7 +53,12 @@ func (s *thumbnailSource) load(ctx context.Context, index catalog, names []strin
 		if ctx.Err() != nil {
 			return
 		}
-		if img := s.cached(index[name]); img != nil {
+		path := index[name]
+		if path == "" {
+			show(name, nil)
+			continue
+		}
+		if img := s.cached(path); img != nil {
 			show(name, img)
 		} else {
 			missing = append(missing, name)
@@ -68,11 +73,7 @@ func (s *thumbnailSource) load(ctx context.Context, index catalog, names []strin
 		workers.Go(func() {
 			for j := i; j < len(missing) && ctx.Err() == nil; j += concurrency {
 				name := missing[j]
-				var img image.Image
-				if path := index[name]; path != "" {
-					img = s.download(ctx, path)
-				}
-				show(name, img)
+				show(name, s.download(ctx, index[name]))
 			}
 		})
 	}

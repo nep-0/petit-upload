@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"image"
 	"strings"
 	"time"
@@ -60,7 +61,6 @@ func (a *desktopApp) clearThumbnails() {
 		a.stopThumbnails = nil
 	}
 	a.thumbnails = nil
-	a.listingMatches = nil
 }
 
 func (a *desktopApp) loadThumbnails(ctx context.Context) {
@@ -73,14 +73,10 @@ func (a *desktopApp) loadThumbnails(ctx context.Context) {
 	var pending []string
 	seen := make(map[string]bool)
 	for _, row := range a.listings {
-		if !seen[row.Name] {
+		if a.thumbnails[row.Name] == nil && !seen[row.Name] {
 			pending = append(pending, row.Name)
 			seen[row.Name] = true
 		}
-	}
-	loaded := make(map[string]bool, len(a.thumbnails))
-	for name, bitmap := range a.thumbnails {
-		loaded[name] = bitmap != nil
 	}
 	if a.stopThumbnails != nil {
 		a.stopThumbnails()
@@ -92,28 +88,7 @@ func (a *desktopApp) loadThumbnails(ctx context.Context) {
 			return
 		}
 		index := a.thumbnailSource.localCatalog()
-		matches := make(map[string]catalogMatch, len(pending))
-		var names []string
-		for _, raw := range pending {
-			if ctx.Err() != nil {
-				return
-			}
-			match := index.resolve(raw)
-			matches[raw] = match
-			for _, name := range match.names {
-				if name != "" && !loaded[name] {
-					names = append(names, name)
-					loaded[name] = true
-				}
-			}
-		}
-		mygo.RunOnMain(func() {
-			if !a.closed && ctx.Err() == nil {
-				a.listingMatches = matches
-				a.window.Invalidate()
-			}
-		})
-		a.thumbnailSource.load(ctx, index, names, func(name string, img image.Image) {
+		a.thumbnailSource.load(ctx, index, pending, func(name string, img image.Image) {
 			if img == nil {
 				return
 			}
@@ -155,8 +130,12 @@ func (a *desktopApp) publish(ctx context.Context) {
 		a.setStatus(a.lang.text("The site accepts nicknames up to 15 characters."))
 		return
 	}
-	if owner.StarCode != "" && (len(owner.StarCode) != 8 || strings.IndexFunc(owner.StarCode, func(r rune) bool { return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') }) >= 0) {
-		a.setStatus(a.lang.text("The site expects an eight-character Star Code."))
+	if !validShopStarCode(owner.StarCode) {
+		message := "The site requires an eight-character Star Code containing at least one letter."
+		if owner.StarCode == "" {
+			message = "Set this Planet tender’s Star Code before publishing."
+		}
+		a.setStatus(a.lang.text(message))
 		return
 	}
 	for _, name := range names {
@@ -196,6 +175,7 @@ func (a *desktopApp) publish(ctx context.Context) {
 	}
 	token := a.book.ClientToken
 	a.setStatus(a.lang.text("Publishing…"))
+	d.unconfirmed = false
 	a.workers.Go(func() {
 		err := a.site.publish(ctx, owner, token, names)
 		mygo.RunOnMain(func() {
@@ -204,7 +184,23 @@ func (a *desktopApp) publish(ctx context.Context) {
 			}
 			a.publishing = false
 			if err != nil {
-				a.setStatus(a.lang.errorText(err))
+				var rejection *shopRejection
+				if errors.As(err, &rejection) {
+					if len(rejection.UnknownItems) > 0 {
+						a.firstRejectedRow = markRejectedItems(d, rejection.UnknownItems)
+						if a.firstRejectedRow != nil {
+							a.setStatus("")
+							a.saved()
+							return
+						}
+					}
+					a.setStatus(a.lang.format("The site rejected publication: %s", a.lang.errorText(rejection)))
+				} else if errors.Is(err, errUnconfirmed) {
+					d.unconfirmed = true
+					a.setStatus("")
+				} else {
+					a.setStatus(a.lang.errorText(err))
+				}
 				return
 			}
 			a.clearDraft(key)
@@ -215,9 +211,47 @@ func (a *desktopApp) publish(ctx context.Context) {
 	})
 }
 
+func validShopStarCode(code string) bool {
+	if len(code) != 8 {
+		return false
+	}
+	letter := false
+	for _, r := range code {
+		if r >= 'A' && r <= 'Z' {
+			letter = true
+			continue
+		}
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return letter
+}
+
+func markRejectedItems(d *draft, names []string) *draftRow {
+	var first *draftRow
+	rejected := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		rejected[textKey(strings.TrimSpace(name))] = struct{}{}
+	}
+	for _, row := range d.Rows {
+		row.Rejection = ""
+		if _, ok := rejected[textKey(strings.TrimSpace(row.Name))]; ok {
+			row.Rejection = "Item name not found in the site’s catalog."
+			if first == nil {
+				first = row
+			}
+		}
+	}
+	return first
+}
+
 func (a *desktopApp) clearDraft(key string) {
 	if d := a.book.Drafts[key]; d != nil {
 		for _, row := range d.Rows {
+			if a.firstRejectedRow == row {
+				a.firstRejectedRow = nil
+			}
 			delete(a.crops, row)
 		}
 	}

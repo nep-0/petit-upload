@@ -52,15 +52,18 @@ func normalizePlayer(p player) (player, error) {
 }
 
 type draftRow struct {
-	Name       string  `json:"name"`
-	Suggestion string  `json:"suggestion,omitempty"`
-	Confidence float32 `json:"confidence"`
-	Scanned    bool    `json:"scanned"`
+	Name         string   `json:"name"`
+	Suggestion   string   `json:"suggestion,omitempty"`
+	Alternatives []string `json:"alternatives,omitempty"`
+	Confidence   float32  `json:"confidence"`
+	Scanned      bool     `json:"scanned"`
+	Rejection    string   `json:"rejection,omitempty"`
 }
 
 type draft struct {
-	Rows       []*draftRow `json:"rows"`
-	CapturedAt time.Time   `json:"capturedAt"`
+	Rows        []*draftRow `json:"rows"`
+	CapturedAt  time.Time   `json:"capturedAt"`
+	unconfirmed bool
 }
 
 const defaultCaptureShortcut = "Ctrl+Shift+F10"

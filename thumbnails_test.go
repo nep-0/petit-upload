@@ -62,15 +62,15 @@ func TestThumbnailLoad(t *testing.T) {
 		defer mu.Unlock()
 		got[name] = img
 	}
-	key := catalogName("　天蓝翻袖Ｔ恤  ")
+	misses := []string{"未知物品", "坏图", "外站", "天蓝翻袖Ｔ恤", name + "-140", name + "/坏图"}
 	if !s.refreshCatalog(t.Context()) {
 		t.Fatal("valid catalog was not adopted")
 	}
-	s.load(t.Context(), s.localCatalog(), []string{key, "未知物品", "坏图", "外站"}, show)
+	s.load(t.Context(), s.localCatalog(), append([]string{name}, misses...), show)
 	if img := got[name]; img == nil || color.NRGBAModel.Convert(img.At(0, 0)) != pixel {
 		t.Fatalf("live result for %q = %v, want the matching icon", name, img)
 	}
-	for _, miss := range []string{"未知物品", "坏图", "外站"} {
+	for _, miss := range misses {
 		if img, ok := got[miss]; !ok || img != nil {
 			t.Errorf("result for %q = %v (reported: %t), want a reported miss", miss, img, ok)
 		}
@@ -78,11 +78,7 @@ func TestThumbnailLoad(t *testing.T) {
 	offline.Store(true)
 	clear(got)
 	fromDisk := &thumbnailSource{dir: s.dir, client: s.client}
-	index := fromDisk.localCatalog()
-	if got := index.resolve(name).names; len(got) != 1 || got[0] != name {
-		t.Fatalf("offline catalog match = %q, want %q", got, name)
-	}
-	fromDisk.load(t.Context(), index, []string{key}, show)
+	fromDisk.load(t.Context(), fromDisk.localCatalog(), []string{name}, show)
 	if img := got[name]; img == nil || color.NRGBAModel.Convert(img.At(0, 0)) != pixel {
 		t.Errorf("offline result for %q = %v, want the cached icon", name, img)
 	}

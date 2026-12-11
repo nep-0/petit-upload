@@ -131,13 +131,10 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 	}
 	ui.Text(c, status).TextColor(muted)
 	for _, row := range a.listings {
-		match := a.listingMatches[row.Name]
 		ui.Row(c).FillWidth().Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Width(36).Height(36).Shrink(0).Children(func() {
-				if len(match.names) == 1 {
-					if thumb := a.thumbnails[match.names[0]]; thumb != nil {
-						ui.Image(c, thumb).Width(36).Height(36).Fit(ui.Contain).Tooltip(match.names[0])
-					}
+				if thumb := a.thumbnails[row.Name]; thumb != nil {
+					ui.Image(c, thumb).Width(36).Height(36).Fit(ui.Contain).Tooltip(row.Name)
 				}
 			})
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
@@ -154,18 +151,6 @@ func (a *desktopApp) browseView(ctx context.Context, c *ui.Context) {
 					label += a.lang.format(" · Catalog price %d", *row.CatalogPrice)
 				}
 				ui.Text(c, label).TextColor(muted).FontSize(13)
-				if len(match.names) > 1 || len(match.names) == 1 && match.names[0] != catalogName(row.Name) {
-					ui.Text(c, a.lang.format("Catalog match: %s", strings.Join(match.names, " · "))).TextColor(muted).FontSize(12)
-				}
-				if len(match.names) > 1 {
-					ui.Row(c).Gap(4).Wrap().Children(func() {
-						for _, name := range match.names {
-							if thumb := a.thumbnails[name]; thumb != nil {
-								ui.Image(c, thumb).Width(32).Height(32).Fit(ui.Contain).Tooltip(name)
-							}
-						}
-					})
-				}
 			})
 			if row.UID != "" {
 				ui.Button(c, a.lang.text("Copy UID")).OnClick(func() { a.copyText(row.UID, "UID copied.") })
@@ -236,7 +221,11 @@ func (a *desktopApp) playersView(c *ui.Context) {
 		field := func(label string, value *string) {
 			ui.Column(c).Grow(1).Gap(5).Children(func() {
 				ui.Text(c, label).Bold()
-				ui.TextInput(c, value).FillWidth().Label(label).Disabled(busy)
+				input := ui.TextInput(c, value).FillWidth().Label(label).Disabled(busy)
+				if value == &a.playerEdit.StarCode && a.focusStarCode && !busy {
+					input.Focus()
+					a.focusStarCode = false
+				}
 			})
 		}
 		field(a.lang.text("Nickname"), &a.playerEdit.Nickname)
@@ -371,6 +360,20 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 		identity = owner.StarCode
 	}
 	ui.Text(c, a.lang.format("Planet tender: %s · %s", owner.label(a.lang), identity)).Bold()
+	if !validShopStarCode(owner.StarCode) {
+		message := "The site requires an eight-character Star Code containing at least one letter."
+		if owner.StarCode == "" {
+			message = "Set this Planet tender’s Star Code before publishing."
+		}
+		ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.lang.text(message)).TextColor(ui.Hex("#8b3025"))
+			ui.Button(c, a.lang.text("Edit Star Code")).Disabled(busy).OnClick(func() {
+				a.editKey, a.playerEdit = a.owner, owner
+				a.focusStarCode = true
+				a.showPage("Planet tenders")
+			})
+		})
+	}
 	ui.Row(c).Gap(8).Wrap().Children(func() {
 		ui.PrimaryButton(c, a.lang.text("Import screenshots")).Disabled(busy).OnClick(a.importImages)
 		ui.Button(c, a.lang.text("Paste image")).Disabled(busy).OnClick(a.pasteImage)
@@ -388,37 +391,79 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 		ui.Text(c, a.lang.text("No items in this draft yet.")).TextColor(muted)
 		return
 	}
+	rejectedCount := 0
+	for _, row := range d.Rows {
+		if row.Rejection != "" {
+			rejectedCount++
+		}
+	}
+	if rejectedCount > 0 {
+		message := a.lang.format("Publish failed. Review %d item names.", rejectedCount)
+		if rejectedCount == 1 {
+			message = a.lang.text("Publish failed. Review one item name.")
+		}
+		ui.Text(c, message).TextColor(ui.Hex("#8b3025")).Bold()
+	}
 	if d.CapturedAt.Before(shopDay(time.Now())) {
 		ui.Text(c, a.lang.text("This draft predates the shop reset. Check availability before posting.")).Bold()
 	}
 	for i, row := range d.Rows {
-		ui.Row(c).Key(row).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if crop := a.crops[row]; crop != nil {
-				ui.Image(c, crop).Width(150).Height(32).Fit(ui.Contain)
-			}
-			ui.TextInput(c, &row.Name).Label(a.lang.format("Item %d", i+1)).Placeholder(a.lang.text("Enter item name")).Grow(1).Disabled(busy).OnChange(func() {
+		item := ui.Column(c).Key(row).FillWidth().Gap(4)
+		if row == a.firstRejectedRow {
+			item.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+			a.firstRejectedRow = nil
+		}
+		item.Children(func() {
+			updateName := func() {
 				row.Suggestion = ""
+				row.Alternatives = nil
+				row.Rejection = ""
 				a.saved()
 				a.window.Invalidate()
-			})
-			if row.Suggestion != "" {
-				ui.Button(c, a.lang.format("Use %s", row.Suggestion)).Disabled(busy).OnClick(func() {
-					row.Name, row.Suggestion = row.Suggestion, ""
+			}
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if crop := a.crops[row]; crop != nil {
+					ui.Image(c, crop).Width(150).Height(32).Fit(ui.Contain)
+				}
+				ui.TextInput(c, &row.Name).Label(a.lang.format("Item %d", i+1)).Placeholder(a.lang.text("Enter item name")).Grow(1).Disabled(busy).OnChange(updateName)
+				if row.Suggestion != "" {
+					ui.Button(c, a.lang.format("Use %s", row.Suggestion)).Disabled(busy).OnClick(func() {
+						row.Name = row.Suggestion
+						updateName()
+					})
+				} else if row.Scanned && row.Confidence < .95 && len(row.Alternatives) == 0 {
+					ui.Text(c, a.lang.text("Check name")).TextColor(muted)
+				}
+				ui.Button(c, a.lang.text("Remove")).Disabled(busy).OnClick(func() {
+					d.Rows = slices.Delete(d.Rows, i, i+1)
+					delete(a.crops, row)
+					if len(d.Rows) == 0 {
+						a.clearDraft(a.owner)
+					}
 					a.saved()
 					a.window.Invalidate()
 				})
-			} else if row.Scanned && row.Confidence < .95 {
-				ui.Text(c, a.lang.text("Check name")).TextColor(muted)
-			}
-			ui.Button(c, a.lang.text("Remove")).Disabled(busy).OnClick(func() {
-				d.Rows = slices.Delete(d.Rows, i, i+1)
-				delete(a.crops, row)
-				if len(d.Rows) == 0 {
-					a.clearDraft(a.owner)
-				}
-				a.saved()
-				a.window.Invalidate()
 			})
+			if len(row.Alternatives) > 0 {
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, a.lang.text("Check gift box number")).TextColor(muted)
+					for _, name := range row.Alternatives {
+						ui.Button(c, a.lang.format("Use %s", name)).Disabled(busy).OnClick(func() {
+							row.Name = name
+							updateName()
+						})
+					}
+				})
+			}
+			if row.Rejection != "" {
+				ui.Text(c, a.lang.text(row.Rejection)).TextColor(ui.Hex("#8b3025"))
+			}
+		})
+	}
+	if d.unconfirmed {
+		ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.lang.text("Couldn’t confirm publication. Check the shop site before trying again.")).TextColor(ui.Hex("#8b3025"))
+			ui.Button(c, a.lang.text("Open shop site")).OnClick(a.openSite)
 		})
 	}
 	ui.Row(c).Gap(8).Wrap().Children(func() {
@@ -434,7 +479,9 @@ func (a *desktopApp) contributeView(ctx context.Context, c *ui.Context) {
 		if owner.UID != "" {
 			ui.Button(c, a.lang.text("Copy Planet tender UID")).OnClick(func() { a.copyText(owner.UID, "Planet tender UID copied.") })
 		}
-		ui.Button(c, a.lang.text("Open shop site")).OnClick(a.openSite)
+		if !d.unconfirmed {
+			ui.Button(c, a.lang.text("Open shop site")).OnClick(a.openSite)
+		}
 		ui.Button(c, a.lang.text("Clear draft…")).Disabled(busy).OnClick(func() {
 			key := a.owner
 			if a.confirm("Clear this shop draft?", owner.label(a.lang), "Clear") && !a.scanning && !a.publishing {

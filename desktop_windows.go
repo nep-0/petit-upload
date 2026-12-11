@@ -53,9 +53,10 @@ type desktopApp struct {
 	searching                         bool
 	searchStatus                      string
 	thumbnailSource                   thumbnailSource
-	listingMatches                    map[string]catalogMatch
 	thumbnails                        map[string]*ui.Bitmap
 	stopThumbnails                    context.CancelFunc
+	firstRejectedRow                  *draftRow
+	focusStarCode                     bool
 }
 
 func desktop(assets, dir, debugCapture string, excluded []string) error {
@@ -409,7 +410,7 @@ func (a *desktopApp) scan(images func(func(image.Image, error))) {
 				index = a.thumbnailSource.localCatalog()
 			}
 			for _, entry := range items {
-				name, suggestion := index.checkOCR(entry.Name)
+				name, suggestions := index.checkOCR(entry.Name)
 				if ignoredText(name, a.excluded) {
 					continue
 				}
@@ -419,7 +420,13 @@ func (a *desktopApp) scan(images func(func(image.Image, error))) {
 				}); ok {
 					bitmap = ui.NewBitmap(cropped.SubImage(entry.Region))
 				}
-				rows = append(rows, scannedRow{row: &draftRow{Name: name, Suggestion: suggestion, Confidence: entry.Confidence, Scanned: true}, crop: bitmap})
+				row := &draftRow{Name: name, Confidence: entry.Confidence, Scanned: true}
+				if len(suggestions) == 1 {
+					row.Suggestion = suggestions[0]
+				} else {
+					row.Alternatives = suggestions
+				}
+				rows = append(rows, scannedRow{row: row, crop: bitmap})
 			}
 		})
 		if r != nil {

@@ -18,6 +18,22 @@ const shopAPI = "https://xbgd.sanha2333.cn/api/shop/shop/items"
 
 var errUnconfirmed = problem("publication not confirmed; check the site before submitting again")
 
+type shopRejection struct {
+	Status       shopStatus
+	Message      string
+	UnknownItems []string
+}
+
+func (e *shopRejection) Error() string {
+	if e.Message == "" {
+		if e.Status == 0 {
+			return "publication rejected"
+		}
+		return e.Status.Error()
+	}
+	return e.Message
+}
+
 type shopListing struct {
 	Name         string    `json:"item_name"`
 	Nickname     string    `json:"author_name"`
@@ -33,9 +49,7 @@ type shopPage struct {
 	NextCursor string        `json:"nextCursor"`
 }
 
-type shopClient struct {
-	client *http.Client
-}
+type shopClient struct{ client *http.Client }
 
 func newShopClient() shopClient {
 	return shopClient{client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
@@ -96,18 +110,22 @@ func (s shopClient) publish(ctx context.Context, owner player, token string, nam
 	}
 	req.Header.Set("Content-Type", "application/json")
 	var response struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
+		Success      *bool    `json:"success"`
+		Message      string   `json:"message"`
+		UnknownItems []string `json:"unknownItems"`
 	}
 	if err := s.send(req, &response); err != nil {
-		var status shopStatus
-		if errors.As(err, &status) && status >= 400 && status < 500 {
-			return err
+		var rejection *shopRejection
+		if errors.As(err, &rejection) {
+			return rejection
 		}
 		return errors.Join(errUnconfirmed, err)
 	}
-	if !response.Success {
-		return problem("site rejected publication: %s", strings.TrimSpace(response.Message))
+	if response.Success == nil {
+		return errUnconfirmed
+	}
+	if !*response.Success {
+		return &shopRejection{Message: strings.TrimSpace(response.Message), UnknownItems: response.UnknownItems}
 	}
 	return nil
 }
@@ -124,11 +142,27 @@ func (s shopClient) send(req *http.Request, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return shopStatus(resp.StatusCode)
+	status := shopStatus(resp.StatusCode)
+	rejected := req.Method == http.MethodPost && status >= 400 && status < 500
+	if !rejected && (status < 200 || status >= 300) {
+		return status
 	}
 	const maxBody = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if rejected {
+		rejection := &shopRejection{Status: status}
+		if err == nil && len(data) <= maxBody {
+			var detail struct {
+				Message      string   `json:"message"`
+				UnknownItems []string `json:"unknownItems"`
+			}
+			if json.Unmarshal(data, &detail) == nil {
+				rejection.Message = strings.TrimSpace(detail.Message)
+				rejection.UnknownItems = detail.UnknownItems
+			}
+		}
+		return rejection
+	}
 	if err != nil {
 		return err
 	}
